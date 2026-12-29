@@ -38,6 +38,9 @@ pub struct ContinuousConfig {
     /// Keep one idle Nari session connected so speech onset skips the handshake.
     /// Idle sessions carry no audio. Audio is still sent only for detected speech.
     pub warm_nari: bool,
+    /// Transcribe detected utterances locally with whisper.cpp using this model file.
+    /// When set, Nari and the Jev gate are not used.
+    pub whisper_model: Option<String>,
     #[cfg(test)]
     bypass_external_guards: bool,
 }
@@ -48,6 +51,7 @@ impl Default for ContinuousConfig {
             action_probability: 0.5,
             live_action_probability: None,
             warm_nari: false,
+            whisper_model: None,
             #[cfg(test)]
             bypass_external_guards: false,
         }
@@ -418,7 +422,7 @@ impl ContinuousRecording {
         if cancel.load(Ordering::SeqCst) {
             return Err(VoiceError::Cancelled);
         }
-        if key.trim().is_empty() {
+        if config.whisper_model.is_none() && key.trim().is_empty() {
             return Err(VoiceError::NariNotConfigured);
         }
         if !config.action_probability.is_finite()
@@ -426,11 +430,10 @@ impl ContinuousRecording {
         {
             return Err(VoiceError::InvalidResponse);
         }
-        #[cfg(not(test))]
-        let gate =
-            Some(jcode_base::jev::JevClient::for_voice().map_err(|_| VoiceError::NotConfigured)?);
+        let skip_gate = config.whisper_model.is_some();
         #[cfg(test)]
-        let gate = if config.bypass_external_guards {
+        let skip_gate = skip_gate || config.bypass_external_guards;
+        let gate = if skip_gate {
             None
         } else {
             Some(jcode_base::jev::JevClient::for_voice().map_err(|_| VoiceError::NotConfigured)?)
@@ -904,6 +907,9 @@ pub fn directed_transcript(text: &str, require_jev: bool) -> Option<String> {
 }
 
 async fn session_permitted(_config: &ContinuousConfig) -> bool {
+    if _config.whisper_model.is_some() {
+        return true;
+    }
     #[cfg(test)]
     if _config.bypass_external_guards {
         return true;

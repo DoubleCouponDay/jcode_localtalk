@@ -519,10 +519,22 @@ impl AlwaysListening {
                 && (0.5..=1.0).contains(&cfg.action_probability),
             "Invalid Jarvis listening limits: agent turns 0 (unlimited) or 1..120/hour, probability 0.5..1"
         );
-        let key = jcode_voice::nari_api_key().ok_or(jcode_voice::VoiceError::NariNotConfigured)?;
-        // Resolve before opening the microphone. A missing gate must not turn
-        // continuous speech into unchecked agent requests.
-        crate::jev::JevClient::for_voice()?;
+        let whisper_model = cfg
+            .whisper_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_owned);
+        let key = if whisper_model.is_some() {
+            String::new()
+        } else {
+            let key =
+                jcode_voice::nari_api_key().ok_or(jcode_voice::VoiceError::NariNotConfigured)?;
+            // Resolve before opening the microphone. A missing gate must not turn
+            // continuous speech into unchecked agent requests.
+            crate::jev::JevClient::for_voice()?;
+            key
+        };
         let recording = ContinuousRecording::start_auto_with_restoration(
             Arc::new(AtomicBool::new(false)),
             &key,
@@ -534,6 +546,7 @@ impl AlwaysListening {
                     crate::config::config().jarvis.listening.action_probability
                 }),
                 warm_nari: cfg.warm_nari,
+                whisper_model: whisper_model.clone(),
             },
             || Box::pin(crate::network_retry::wait_for_connectivity_restoration()),
         )?;
@@ -611,8 +624,15 @@ impl App {
         }
         if !listener.initialized {
             match listener.initialize() {
-                Ok(()) => self.push_display_message(DisplayMessage::system(
-                    "Always-on Jarvis: local speech detection, Nari transcription, and Jev request gating. Recent speech and visible chat are sent to Jev. Only accepted requests and their preceding speech are sent to the agent. Use /voice or click the Waybar microphone to pause. Speech audio is sent to Nari; request candidates are sent to Jev.")),
+                Ok(()) => {
+                    let local_whisper = crate::config::config().jarvis.listening.whisper_model.as_deref().is_some_and(|model| !model.trim().is_empty());
+                    let message = if local_whisper {
+                        "Always-on Jarvis: local speech detection and local whisper.cpp transcription. Every detected utterance is sent to the agent. Use /voice to pause."
+                    } else {
+                        "Always-on Jarvis: local speech detection, Nari transcription, and Jev request gating. Recent speech and visible chat are sent to Jev. Only accepted requests and their preceding speech are sent to the agent. Use /voice or click the Waybar microphone to pause. Speech audio is sent to Nari; request candidates are sent to Jev."
+                    };
+                    self.push_display_message(DisplayMessage::system(message))
+                }
                 Err(error) => {
                     listener.failed = true;
                     if let Some(status) = &mut listener.status { status.set_failure(error.downcast_ref::<jcode_voice::VoiceError>()); }

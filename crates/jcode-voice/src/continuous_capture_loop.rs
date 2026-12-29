@@ -104,6 +104,7 @@ pub(super) async fn run(
                                 let gate = gate.clone();
                                 let threshold = config.live_action_probability.map(|read| read()).filter(|p| (0.5..=1.0).contains(p)).unwrap_or(config.action_probability);
                                 let require_jev = config.require_jev;
+                                let whisper_model = config.whisper_model.clone();
                                 let key = key.clone();
                                 let child = token.clone();
                                 let warm_session = warm.take().and_then(Warm::take);
@@ -115,6 +116,31 @@ pub(super) async fn run(
                                 live = Some((id, tx, candidate.clone()));
                                 let (events, epoch, paused, suppressed, stopped) = (events.clone(), epoch.clone(), paused.clone(), suppressed.clone(), cancel.clone());
                                 jobs.push_back((tokio::spawn(async move {
+                                    if let Some(model) = whisper_model {
+                                        let mut rx = rx;
+                                        let mut samples = Vec::new();
+                                        while let Some(chunk) = rx.recv().await {
+                                            samples.extend_from_slice(&chunk);
+                                        }
+                                        if child.load(Ordering::SeqCst) || stopped.load(Ordering::SeqCst) {
+                                            return Err(VoiceError::Cancelled);
+                                        }
+                                        let text = crate::local_whisper::transcribe(&samples, &model, stopped.clone()).await?;
+                                        trace_turn(id, "transcription_finished");
+                                        let text = text.trim().to_string();
+                                        if text.is_empty() {
+                                            return Ok(None);
+                                        }
+                                        let mut output = events.lock().unwrap_or_else(|e| e.into_inner());
+                                        if stopped.load(Ordering::SeqCst) || generation != epoch.load(Ordering::SeqCst) || paused.load(Ordering::SeqCst) || suppressed.load(Ordering::SeqCst) {
+                                            trace_discard(id, "transcription_discarded", "epoch_changed");
+                                            return Ok(None);
+                                        }
+                                        output.push(ContinuousEvent::Caption { id, text: text.chars().take(256).collect() });
+                                        drop(output);
+                                        let audio = std::mem::take(&mut *candidate.lock().unwrap_or_else(|e| e.into_inner()));
+                                        return Ok(Some(ClassifiedCaption { id, text, score: Some((1.0, true)), audio }));
+                                    }
                                     let (partial_tx, partial_rx) = tokio::sync::watch::channel(String::new());
                                     let early = early_trigger(partial_rx, gate.clone(), threshold, require_jev, id, events.clone(), {
                                         let (epoch, paused, suppressed, stopped) = (epoch.clone(), paused.clone(), suppressed.clone(), stopped.clone());
@@ -213,7 +239,7 @@ pub(super) async fn run(
                     }
                     if Instant::now().duration_since(last_audio) > Duration::from_secs(5) { break Err(VoiceError::CaptureFailed); }
                     // Warm spare: connected but idle, it carries no audio until speech onset.
-                    if config.warm_nari && live.is_none() && jobs.is_empty() {
+                    if config.warm_nari && config.whisper_model.is_none() && live.is_none() && jobs.is_empty() {
                         // A spare that failed authentication must not be replaced forever
                         // while the microphone is idle. Observe its typed failure on expiry.
                         if warm.as_ref().is_some_and(|w| w.since.elapsed() >= WARM_MAX_IDLE) {

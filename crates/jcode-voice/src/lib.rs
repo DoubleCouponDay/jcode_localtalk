@@ -24,6 +24,8 @@ pub mod dictation;
 #[cfg(feature = "desktop-config")]
 pub mod global;
 mod nari;
+#[cfg(feature = "desktop-config")]
+mod local_whisper;
 pub mod speech;
 pub mod timing;
 pub use nari::{
@@ -55,6 +57,8 @@ pub enum VoiceError {
     NariNotConfigured,
     NariCreditsExhausted,
     NariRejected,
+    LocalWhisperUnavailable,
+    LocalWhisperFailed,
     NotConfigured,
     InvalidAudio,
     InvalidLanguage,
@@ -80,6 +84,10 @@ impl fmt::Display for VoiceError {
             Self::NariRejected => f.write_str(
                 "Nari rejected the voice session. Check your key, credits, and settings",
             ),
+            Self::LocalWhisperUnavailable => {
+                f.write_str("Install whisper.cpp (whisper-cli) to use local voice transcription")
+            }
+            Self::LocalWhisperFailed => f.write_str("Local whisper.cpp transcription failed"),
             Self::NotConfigured => f.write_str("Sign in to Jcode to use voice transcription"),
             Self::InvalidAudio => {
                 f.write_str("Audio must be a nonempty mono PCM16 WAV, at most 5 minutes and 10 MiB")

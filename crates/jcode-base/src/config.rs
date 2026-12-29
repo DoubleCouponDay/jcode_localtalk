@@ -1005,6 +1005,9 @@ pub struct JarvisListeningConfig {
     /// Keep one idle Nari connection ready so speech onset skips the handshake.
     /// It carries no audio while idle.
     pub warm_nari: bool,
+    /// whisper.cpp model file for local always-on transcription.
+    /// When set, Nari and the Jev gate are not used.
+    pub whisper_model: Option<String>,
 }
 
 impl Default for JarvisListeningConfig {
@@ -1014,6 +1017,7 @@ impl Default for JarvisListeningConfig {
             action_probability: 0.5,
             trigger_sound: "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga".into(),
             warm_nari: false,
+            whisper_model: None,
         }
     }
 }
