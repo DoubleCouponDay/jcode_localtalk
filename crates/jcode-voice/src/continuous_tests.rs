@@ -444,11 +444,13 @@ fn brief_noise_is_not_speech() {
     assert!(s.push(&[0; 16000]).is_empty());
 }
 #[test]
-fn maximum_utterance_is_bounded() {
+fn long_utterance_is_not_capped() {
     let mut s = Segmenter::default();
-    let out = s.push(&vec![3000; 400000]);
+    assert!(s.push(&vec![3000; 400000]).is_empty());
+    assert!(s.active);
+    let out = s.push(&vec![0; (PAUSE_MS + COMMIT_GRACE_MS) * 16]);
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].len(), 320000);
+    assert_eq!(out[0].len(), 400000 + (PAUSE_MS + COMMIT_GRACE_MS) * 16);
 }
 #[test]
 fn speech_over_steady_background_noise_still_endpoints() {

@@ -1026,7 +1026,7 @@ impl Default for JarvisListeningConfig {
 #[serde(default)]
 pub struct JarvisSpeechConfig {
     /// Full OpenAI-compatible POST endpoint returning WAV audio.
-    /// None selects the free local eSpeak placeholder.
+    /// None selects the free local Piper placeholder.
     pub endpoint: Option<String>,
     pub model: String,
     pub voice: String,

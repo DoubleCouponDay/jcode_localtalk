@@ -3,7 +3,6 @@ use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
-const MAX_SAMPLES: usize = 16_000 * 20;
 const TTL: Duration = Duration::from_secs(10 * 60);
 #[derive(Default)]
 pub(super) struct History {
@@ -22,11 +21,7 @@ pub(super) struct Candidate(Option<(u64, Vec<i16>)>);
 impl Candidate {
     pub fn append(&mut self, samples: &[i16]) {
         if let Some((_, pcm)) = self.0.as_mut() {
-            if samples.len() > MAX_SAMPLES - pcm.len() {
-                self.0 = None;
-            } else {
-                pcm.extend_from_slice(samples);
-            }
+            pcm.extend_from_slice(samples);
         }
     }
 }
@@ -89,18 +84,19 @@ mod tests {
         h.reset(None);
         h.accept(stale, 99, "stale");
         let mut large = h.begin();
-        large.append(&vec![1; MAX_SAMPLES]);
+        large.append(&vec![1; 16_000 * 25]);
         large.append(&[2]);
-        h.accept(large, 98, "over");
+        h.accept(large, 98, "long");
         for id in [3, 1, 4, 2] {
             let mut c = h.begin();
             c.append(&[id as i16]);
             h.accept(c, id, "final");
         }
-        assert_eq!(h.status().1, [4, 3, 2]);
+        assert_eq!(h.status().1, [98, 4, 3]);
+        assert_eq!(h.clip(98).unwrap(), (vec![1; 16_000 * 25], "long".into()));
         assert_eq!(h.clip(3).unwrap(), (vec![3], "final".into()));
         h.clips[0].at -= TTL;
-        assert_eq!(h.status().1, [3, 2]);
+        assert_eq!(h.status().1, [4, 3]);
         h.reset(Some(false));
         assert_eq!(h.status(), (false, vec![]));
     }

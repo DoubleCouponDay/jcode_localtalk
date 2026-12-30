@@ -1,5 +1,5 @@
 //! Cancellable client-side speech playback. Voice models remain external.
-//! Supports an explicitly configured speech HTTP API or local Festival fallback.
+//! Supports an explicitly configured speech HTTP API or local Piper fallback.
 use std::{
     collections::VecDeque,
     fmt,
@@ -17,6 +17,7 @@ pub const MAX_TEXT_BYTES: usize = 4096;
 pub const MAX_QUEUED_UTTERANCES: usize = 16;
 const POLL: Duration = Duration::from_millis(10);
 const MAX_PLAYBACK: Duration = Duration::from_secs(300);
+const PIPER_VOICE: &str = "en_GB-alan-medium";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechError {
@@ -31,13 +32,13 @@ pub enum SpeechError {
 impl fmt::Display for SpeechError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Unavailable => "Install festival to enable local speech",
+            Self::Unavailable => "Install piper to enable local speech",
             Self::InvalidText => "Speech must be nonempty, NUL-free, and at most 4096 bytes",
             Self::QueueFull => "Speech queue is full",
             Self::InvalidEndpoint => {
                 "Speech endpoint must be HTTP(S), without credentials or a fragment"
             }
-            Self::PlayerUnavailable => "Install pw-play or aplay to play HTTP speech",
+            Self::PlayerUnavailable => "Install pw-play or aplay to play speech",
             Self::WorkerUnavailable => "Speech worker is unavailable",
             Self::InvalidConfiguration => {
                 "Speech configuration is invalid or its API-key environment variable is missing"
@@ -134,25 +135,17 @@ impl SpeechPlayer {
     /// Detect an installed backend by invoking its silent version command.
     /// Detection is synchronous, with a one-second deadline per candidate.
     pub fn new() -> Result<Self, SpeechError> {
-        if probe("festival") {
-            return Self::with_backend(Arc::new(move |text| {
-                let mut child = jcode_env::command("festival")
-                    .arg("--tts")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()?;
-                if let Some(mut stdin) = child.stdin.take() {
-                    if let Err(error) = stdin.write_all(text.as_bytes()) {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(error);
-                    }
-                }
-                Ok(child)
-            }));
+        if !probe("piper") {
+            return Err(SpeechError::Unavailable);
         }
-        Err(SpeechError::Unavailable)
+        let player = ["pw-play", "aplay"]
+            .into_iter()
+            .find(|name| probe(name))
+            .ok_or(SpeechError::PlayerUnavailable)?;
+        let model = piper_model();
+        Self::with_backend(Arc::new(move |text| {
+            spawn_piper("piper", player, text, &model)
+        }))
     }
 
     #[cfg(feature = "desktop-config")]
@@ -327,6 +320,68 @@ fn run(shared: Arc<(Mutex<State>, Condvar)>, backend: Backend) {
     }
 }
 
+fn piper_model() -> String {
+    if let Ok(path) = jcode_env::var("JCODE_PIPER_MODEL")
+        && !path.trim().is_empty()
+    {
+        return path;
+    }
+    let file = format!("{PIPER_VOICE}.onnx");
+    let fallback = std::path::PathBuf::from("/opt/piper/voices").join(&file);
+    let mut candidates = Vec::new();
+    if let Some(dir) = jcode_env::data_dir() {
+        candidates.push(dir.join("piper").join("voices").join(&file));
+    }
+    candidates.push(fallback.clone());
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or(fallback)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn spawn_piper(program: &str, player: &str, text: &str, model: &str) -> std::io::Result<Child> {
+    let mut piper = jcode_env::command(program)
+        .args(["-m", model, "-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = piper.stdin.take()
+        && let Err(error) = stdin.write_all(text.as_bytes())
+    {
+        let _ = piper.kill();
+        let _ = piper.wait();
+        return Err(error);
+    }
+    let Some(audio) = piper.stdout.take() else {
+        let _ = piper.kill();
+        let _ = piper.wait();
+        return Err(std::io::Error::other("Piper produced no audio stream"));
+    };
+    let piper = Arc::new(Mutex::new(piper));
+    let reaper = piper.clone();
+    let monitored = thread::Builder::new()
+        .name("jcode-piper".into())
+        .spawn(move || {
+            let mut piper = reaper.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = piper.wait();
+        });
+    if monitored.is_err() {
+        let mut piper = piper.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = piper.kill();
+        let _ = piper.wait();
+        return Err(std::io::Error::other("Could not monitor Piper"));
+    }
+    jcode_env::command(player)
+        .arg("-")
+        .stdin(Stdio::from(audio))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
 fn probe(executable: &str) -> bool {
     let Ok(child) = jcode_env::command(executable)
         .arg("--version")
@@ -447,6 +502,45 @@ mod tests {
     #[test]
     fn missing_executable_is_unavailable() {
         assert!(!probe("jcode-deliberately-missing-speech-command-71293"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn piper_audio_reaches_player_with_model_args() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let piper = dir.path().join("piper");
+        let player = dir.path().join("player");
+        let args = dir.path().join("args");
+        let output = dir.path().join("output");
+        std::fs::write(
+            &piper,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ntext=$(cat)\nprintf 'AUDIO:%s' \"$text\"\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &player,
+            format!("#!/bin/sh\ncat > '{}'\n", output.display()),
+        )
+        .unwrap();
+        for file in [&piper, &player] {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut child = spawn_piper(
+            piper.to_str().unwrap(),
+            player.to_str().unwrap(),
+            "hello",
+            "model.onnx",
+        )
+        .unwrap();
+        child.wait().unwrap();
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "AUDIO:hello");
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap().lines().collect::<Vec<_>>(),
+            ["-m", "model.onnx", "-f", "-"]
+        );
     }
     #[cfg(unix)]
     #[test]

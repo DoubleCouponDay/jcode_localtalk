@@ -1,4 +1,4 @@
-use crate::{MAX_RECORDING_DURATION, VoiceError};
+use crate::VoiceError;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,9 +17,6 @@ pub(crate) async fn transcribe(
 ) -> Result<String, VoiceError> {
     if samples.is_empty() {
         return Ok(String::new());
-    }
-    if samples.len() > SAMPLE_RATE as usize * MAX_RECORDING_DURATION.as_secs() as usize {
-        return Err(VoiceError::InvalidAudio);
     }
     let path = temp_path();
     std::fs::write(&path, wav_bytes(samples)).map_err(|_| VoiceError::LocalWhisperFailed)?;

@@ -127,7 +127,7 @@ session_picker_enter = "current-terminal"
 # Optional external OpenAI-compatible speech endpoint used by `jcode --jarvis`.
 # POST {model, voice, input, response_format: "wav"}; returns audio/wav.
 # Model and voice installation belong to the service, never the Jcode repo.
-# Overrides: JCODE_JARVIS_SPEECH_ENDPOINT. Omit endpoint to use local eSpeak.
+# Overrides: JCODE_JARVIS_SPEECH_ENDPOINT. Omit endpoint to use local Piper.
 # endpoint = "http://127.0.0.1:8765/v1/audio/speech"
 # model = "piper-jarvis"
 # voice = "jarvis"

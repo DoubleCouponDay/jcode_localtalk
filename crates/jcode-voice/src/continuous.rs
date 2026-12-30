@@ -682,7 +682,6 @@ impl Drop for ContinuousRecording {
 // Sample-clock deadlines cannot fire late after speech resumes.
 const PAUSE_MS: usize = 700;
 const COMMIT_GRACE_MS: usize = 600;
-const HARD_LIMIT_MS: usize = 20_000;
 const BASE_SPEECH_RMS: f32 = 0.018;
 const MAX_ACTIVE_NOISE_FLOOR: f32 = 0.05;
 const RESUME_VOICED_SAMPLES: usize = 960; // 60ms at 16kHz; ignore brief clicks during trailing silence
@@ -691,7 +690,6 @@ const RESUME_VOICED_SAMPLES: usize = 960; // 60ms at 16kHz; ignore brief clicks 
 struct Segmenter {
     pending: VecDeque<i16>,
     pre: VecDeque<i16>,
-    speech_len: usize,
     voiced: usize,
     quiet: usize,
     noise_floor: f32,
@@ -706,7 +704,7 @@ enum Seg {
     Audio(Vec<i16>),
     Pause,
     Resume,
-    /// End of utterance after the trailing silence or the length cap.
+    /// End of utterance after the trailing silence.
     End,
 }
 impl Segmenter {
@@ -734,7 +732,6 @@ impl Segmenter {
     pub(super) fn reset_utterance(&mut self) {
         self.pending.clear();
         self.pre.clear();
-        self.speech_len = 0;
         self.voiced = 0;
         self.quiet = 0;
         self.active = false;
@@ -773,13 +770,11 @@ impl Segmenter {
                 if self.voiced >= 2880 {
                     self.active = true;
                     let onset: Vec<i16> = self.pre.drain(..).collect();
-                    self.speech_len = onset.len();
                     output.push(Seg::Start(onset));
                     self.voiced = 0;
                     self.quiet = 0;
                 }
             } else {
-                self.speech_len += frame.len();
                 match output.last_mut() {
                     Some(Seg::Audio(audio)) => audio.extend(frame),
                     _ => output.push(Seg::Audio(frame)),
@@ -799,11 +794,8 @@ impl Segmenter {
                 if self.quiet == PAUSE_MS * 16 {
                     output.push(Seg::Pause);
                 }
-                if self.quiet >= (PAUSE_MS + COMMIT_GRACE_MS) * 16
-                    || self.speech_len >= HARD_LIMIT_MS * 16
-                {
+                if self.quiet >= (PAUSE_MS + COMMIT_GRACE_MS) * 16 {
                     output.push(Seg::End);
-                    self.speech_len = 0;
                     self.active = false;
                     self.voiced = 0;
                     self.quiet = 0;

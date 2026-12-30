@@ -9,7 +9,7 @@ impl Config {
     pub(crate) fn apply_env_overrides(&mut self) {
         if let Ok(endpoint) = jcode_env::var("JCODE_JARVIS_SPEECH_ENDPOINT") {
             // Preserve an explicitly empty value so endpoint validation fails
-            // rather than silently changing the selected voice to eSpeak.
+            // rather than silently changing the selected voice to Piper.
             self.jarvis.speech.endpoint = Some(endpoint);
         }
         if let Ok(value) = jcode_env::var("JCODE_BROWSER_HANDOFF") {
