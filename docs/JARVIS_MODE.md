@@ -52,7 +52,7 @@ voice = "jarvis"
 The endpoint is the full URL, not a base URL. `JCODE_JARVIS_SPEECH_ENDPOINT`
 overrides it. An explicitly empty or invalid endpoint is an error, not an
 instruction to switch voices. If no endpoint is configured, Jcode uses an
-installed `espeak-ng` or `espeak` executable as a free placeholder.
+installed `festival` executable as a free placeholder.
 
 The client sends an OpenAI-compatible request:
 

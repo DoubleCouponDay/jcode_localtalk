@@ -6,7 +6,7 @@
 //! With no recorder argument, auto-detects pw-record, parecord, arecord, rec,
 //! or ffmpeg, exactly like the TUI. A recorder argument is any shell command
 //! printing raw mono 16 kHz s16le PCM, for example a synthetic speech file:
-//!   espeak-ng -w /tmp/s.wav "fix the flaky test"
+//!   printf '%s\n' "fix the flaky test" | text2wave -o /tmp/s.wav
 //!   ... -- 4 "ffmpeg -loglevel error -re -i /tmp/s.wav -ac 1 -ar 16000 -f s16le -"
 //!
 //! Prints stage timings and the final transcript.

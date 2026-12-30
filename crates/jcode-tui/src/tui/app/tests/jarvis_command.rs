@@ -20,7 +20,7 @@ fn isolated(player_available: bool, check: impl AsyncFnOnce(&mut Client)) {
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         if player_available {
-            let player = bin.join("espeak-ng");
+            let player = bin.join("festival");
             std::fs::write(
                 &player,
                 "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$HOME/playback\"\nexit 1\n",
@@ -178,7 +178,7 @@ fn command_is_discoverable_and_rejects_extra_arguments() {
         );
         client.enter("/help jarvis", "/jarvis on").await;
         let help = &client.app.display_messages().last().unwrap().content;
-        for topic in ["/jarvis off", "/jarvis status", "/voice", "espeak-ng"] {
+        for topic in ["/jarvis off", "/jarvis status", "/voice", "festival"] {
             assert!(help.contains(topic), "missing {topic} from {help}");
         }
         client.enter("/jarvis on now", "Usage: /jarvis").await;

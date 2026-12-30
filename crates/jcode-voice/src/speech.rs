@@ -1,8 +1,9 @@
 //! Cancellable client-side speech playback. Voice models remain external.
-//! Supports an explicitly configured speech HTTP API or local eSpeak fallback.
+//! Supports an explicitly configured speech HTTP API or local Festival fallback.
 use std::{
     collections::VecDeque,
     fmt,
+    io::Write,
     process::{Child, Stdio},
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
@@ -30,7 +31,7 @@ pub enum SpeechError {
 impl fmt::Display for SpeechError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Unavailable => "Install espeak-ng or espeak to enable local speech",
+            Self::Unavailable => "Install festival to enable local speech",
             Self::InvalidText => "Speech must be nonempty, NUL-free, and at most 4096 bytes",
             Self::QueueFull => "Speech queue is full",
             Self::InvalidEndpoint => {
@@ -133,20 +134,23 @@ impl SpeechPlayer {
     /// Detect an installed backend by invoking its silent version command.
     /// Detection is synchronous, with a one-second deadline per candidate.
     pub fn new() -> Result<Self, SpeechError> {
-        for executable in ["espeak-ng", "espeak"] {
-            if probe(executable) {
-                return Self::with_backend(Arc::new(move |text| {
-                    jcode_env::command(executable)
-                        .args(["-b", "1"])
-                        // A leading space makes arbitrary text a positional argument,
-                        // even when the supplied utterance starts with an option.
-                        .arg(format!(" {text}"))
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                }));
-            }
+        if probe("festival") {
+            return Self::with_backend(Arc::new(move |text| {
+                let mut child = jcode_env::command("festival")
+                    .arg("--tts")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()?;
+                if let Some(mut stdin) = child.stdin.take() {
+                    if let Err(error) = stdin.write_all(text.as_bytes()) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error);
+                    }
+                }
+                Ok(child)
+            }));
         }
         Err(SpeechError::Unavailable)
     }
